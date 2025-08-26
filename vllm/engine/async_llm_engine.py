@@ -259,6 +259,7 @@ class _AsyncLLMEngine(LLMEngine):
     """Extension of LLMEngine to add async methods."""
 
     def __init__(self, *args, **kwargs):
+        raise RuntimeError("ashari debug: _AsyncLLMEngine")
         super().__init__(*args, **kwargs)
 
     async def step_async(

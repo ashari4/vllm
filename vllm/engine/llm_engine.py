@@ -1610,6 +1610,8 @@ class LLMEngine:
             num_tokens_iter = (num_generation_tokens_iter +
                                num_prompt_tokens_iter)
 
+        print(f"ashari debug: {time_to_first_tokens_iter=}")
+        raise RuntimeError("todo: ashari_debug")
         return Stats(
             now=now,
             # System stats

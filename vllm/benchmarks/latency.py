@@ -33,7 +33,7 @@ def save_to_pytorch_benchmark_format(args: argparse.Namespace,
 
 
 def add_cli_args(parser: argparse.ArgumentParser):
-    parser.add_argument("--input-len", type=int, default=32)
+    parser.add_argument("--input-len", type=int, nargs="+", default=32)
     parser.add_argument("--output-len", type=int, default=128)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument(
@@ -90,10 +90,11 @@ def main(args: argparse.Namespace):
     # NOTE(woosuk): If the request cannot be processed in a single batch,
     # the engine will automatically process the request in multiple batches.
     llm = LLM(**dataclasses.asdict(engine_args))
-    assert llm.llm_engine.model_config.max_model_len >= (
-        args.input_len +
-        args.output_len), ("Please ensure that max_model_len is greater than"
-                           " the sum of input_len and output_len.")
+    for input_len in args.input_len:
+        assert llm.llm_engine.model_config.max_model_len >= (
+            input_len +
+            args.output_len), ("Please ensure that max_model_len is greater than"
+                            " the sum of input_len and output_len.")
 
     sampling_params = SamplingParams(
         n=args.n,
@@ -103,68 +104,75 @@ def main(args: argparse.Namespace):
         max_tokens=args.output_len,
         detokenize=not args.disable_detokenize,
     )
-    dummy_prompt_token_ids = np.random.randint(10000,
-                                               size=(args.batch_size,
-                                                     args.input_len))
-    dummy_prompts: list[PromptType] = [{
-        "prompt_token_ids": batch
-    } for batch in dummy_prompt_token_ids.tolist()]
 
-    def llm_generate():
-        if not args.use_beam_search:
-            llm.generate(dummy_prompts,
-                         sampling_params=sampling_params,
-                         use_tqdm=False)
-        else:
-            llm.beam_search(
-                dummy_prompts,
-                BeamSearchParams(
-                    beam_width=args.n,
-                    max_tokens=args.output_len,
-                    ignore_eos=True,
-                ),
-            )
+    all_results = {}
+    for input_len in args.input_len:
 
-    def run_to_completion(profile_dir: Optional[str] = None):
-        if profile_dir:
-            llm.start_profile()
-            llm_generate()
-            llm.stop_profile()
-        else:
-            start_time = time.perf_counter()
-            llm_generate()
-            end_time = time.perf_counter()
-            latency = end_time - start_time
-            return latency
+        dummy_prompt_token_ids = np.random.randint(10000,
+                                                size=(args.batch_size,
+                                                        input_len))
+        dummy_prompts: list[PromptType] = [{
+            "prompt_token_ids": batch
+        } for batch in dummy_prompt_token_ids.tolist()]
 
-    print("Warming up...")
-    for _ in tqdm(range(args.num_iters_warmup), desc="Warmup iterations"):
-        run_to_completion(profile_dir=None)
+        def llm_generate():
+            if not args.use_beam_search:
+                llm.generate(dummy_prompts,
+                            sampling_params=sampling_params,
+                            use_tqdm=False)
+            else:
+                llm.beam_search(
+                    dummy_prompts,
+                    BeamSearchParams(
+                        beam_width=args.n,
+                        max_tokens=args.output_len,
+                        ignore_eos=True,
+                    ),
+                )
 
-    if args.profile:
-        profile_dir = envs.VLLM_TORCH_PROFILER_DIR
-        print(f"Profiling (results will be saved to '{profile_dir}')...")
-        run_to_completion(profile_dir=profile_dir)
-        return
+        def run_to_completion(profile_dir: Optional[str] = None):
+            if profile_dir:
+                llm.start_profile()
+                llm_generate()
+                llm.stop_profile()
+            else:
+                start_time = time.perf_counter()
+                llm_generate()
+                end_time = time.perf_counter()
+                latency = end_time - start_time
+                return latency
 
-    # Benchmark.
-    latencies = []
-    for _ in tqdm(range(args.num_iters), desc="Profiling iterations"):
-        latencies.append(run_to_completion(profile_dir=None))
-    latencies = np.array(latencies)
-    percentages = [10, 25, 50, 75, 90, 99]
-    percentiles = np.percentile(latencies, percentages)
-    print(f"Avg latency: {np.mean(latencies)} seconds")
-    for percentage, percentile in zip(percentages, percentiles):
-        print(f"{percentage}% percentile latency: {percentile} seconds")
+        print(f"Warming up for {input_len=}...")
+        for _ in tqdm(range(args.num_iters_warmup), desc="Warmup iterations"):
+            run_to_completion(profile_dir=None)
 
-    # Output JSON results if specified
+        if args.profile:
+            profile_dir = envs.VLLM_TORCH_PROFILER_DIR
+            print(f"Profiling (results will be saved to '{profile_dir}')...")
+            run_to_completion(profile_dir=profile_dir)
+            return
+
+        # Benchmark.
+        latencies = []
+        for _ in tqdm(range(args.num_iters), desc="Profiling iterations"):
+            latencies.append(run_to_completion(profile_dir=None))
+        latencies = np.array(latencies)
+        percentages = [10, 25, 50, 75, 90, 99]
+        percentiles = np.percentile(latencies, percentages)
+        print(f"Avg latency for {input_len=}: {np.mean(latencies)} seconds")
+        for percentage, percentile in zip(percentages, percentiles):
+            print(f"{percentage}% percentile latency for {input_len=}: {percentile} seconds")
+
+        # Output JSON results if specified
+        if args.output_json:
+            results = {
+                "avg_latency": np.mean(latencies),
+                "latencies": latencies.tolist(),
+                "percentiles": dict(zip(percentages, percentiles.tolist())),
+            }
+            all_results[input_len] = results
+        print(f"finished benchmark for {input_len=}")
     if args.output_json:
-        results = {
-            "avg_latency": np.mean(latencies),
-            "latencies": latencies.tolist(),
-            "percentiles": dict(zip(percentages, percentiles.tolist())),
-        }
         with open(args.output_json, "w") as f:
-            json.dump(results, f, indent=4)
-        save_to_pytorch_benchmark_format(args, results)
+            json.dump(all_results, f, indent=4)
+        #save_to_pytorch_benchmark_format(args, results)

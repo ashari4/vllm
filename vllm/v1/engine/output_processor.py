@@ -19,7 +19,7 @@ from vllm.v1.engine.logprobs import LogprobsProcessor
 from vllm.v1.engine.parallel_sampling import ParentRequest
 from vllm.v1.metrics.stats import (IterationStats, LoRARequestStates,
                                    RequestStateStats)
-
+import json
 
 class RequestOutputCollector:
     """
@@ -479,6 +479,37 @@ class OutputProcessor:
             num_prompt_tokens=len(req_state.prompt_token_ids),
             max_tokens_param=req_state.max_tokens_param,
             req_stats=req_state.stats)
+
+
+        # class FinishedRequestStats:
+        #     """Stats associated with a finished request."""
+
+        #     finish_reason: "FinishReason"
+        #     e2e_latency: float = 0.0
+        #     num_prompt_tokens: int = 0
+        #     num_generation_tokens: int = 0
+        #     max_tokens_param: Optional[int] = None
+        #     queued_time: float = 0.0
+        #     prefill_time: float = 0.0
+        #     inference_time: float = 0.0
+        #     decode_time: float = 0.0
+        finished_stats = iteration_stats.finished_requests[-1]
+        finished_stats_json = {
+            "request_id": req_state.request_id,
+            "num_cached_tokens":  req_state.num_cached_tokens,
+            "finished_reason": finished_stats.finish_reason,
+            "e2e_latency": finished_stats.e2e_latency,
+            "num_prompt_tokens": finished_stats.num_prompt_tokens,
+            "num_generation_tokens": finished_stats.num_generation_tokens,
+            "max_tokens_param": finished_stats.max_tokens_param,
+            "queued_time": finished_stats.queued_time,
+            "prefill_time": finished_stats.prefill_time,
+            "inference_time": finished_stats.inference_time,
+            "decode_time": finished_stats.decode_time
+        }
+        finished_stats_str = json.dumps(finished_stats_json, indent=None) # set indent to None to print as single line
+        print(f"Billing details: {finished_stats_str}", flush=True)
+
         self.lora_states.finish_request(req_state)
 
         ParentRequest.observe_finished_request(

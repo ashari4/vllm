@@ -391,6 +391,7 @@ class AsyncLLM(EngineClient):
 
                     iteration_stats = IterationStats() if (
                         log_stats and num_outputs) else None
+                    
 
                     # Split outputs into chunks of at most
                     # VLLM_V1_OUTPUT_PROC_CHUNK_SIZE, so that we don't block the
@@ -426,6 +427,14 @@ class AsyncLLM(EngineClient):
                             scheduler_stats=outputs.scheduler_stats,
                             iteration_stats=iteration_stats,
                         )
+                        logger_manager.log()
+                    
+                    request_states = self.output_processor.request_states
+                    # print(f"\nasync_llm iteration log:", flush=True)
+                    # for  state in request_states.values():
+                    #     request_id = state.request_id
+                    #     print(f"{request_id=}, queued_ts={state.stats.queued_ts}, scheduled_ts={state.stats.scheduled_ts}, first_token_ts={state.stats.first_token_ts}, last_token_ts={state.stats.last_token_ts}", flush=True)
+                    # print(f"\n", flush=True)
             except Exception as e:
                 logger.exception("AsyncLLM output_handler failed.")
                 output_processor.propagate_error(e)
